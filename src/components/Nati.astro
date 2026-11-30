@@ -109,6 +109,7 @@ const INST_ALIASES = {
   .ab-fip .ab-pfx{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--muted);font-weight:600}
   .ab-consent{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--muted);margin-bottom:10px;line-height:1.5}
   .ab-consent input[type=checkbox]{flex:none;width:18px;height:18px;margin-top:2px;cursor:pointer}
+  .ab-followup{margin:4px 0 12px;padding:10px 12px;border:1px solid rgba(35,31,32,.15);border-radius:10px;background:rgba(222,195,35,.08);color:inherit}
   .ab-review{font-size:13px;background:var(--bg-soft);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:10px}
   .ab-review div{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px dashed var(--line)}
   .ab-review div:last-child{border:0}
@@ -150,6 +151,9 @@ const INST_ALIASES = {
   var yn=[{l:"Yes",v:"Yes"},{l:"No",v:"No"}];
 
   var CONSENT_VERSION="2026-11-10";
+  // Follow-up consent (POPIA s69): an optional, unticked box on the first screen. Bump the version when the wording changes.
+  var FOLLOWUP_VERSION="2026-11-30";
+  var FOLLOWUP_TEXT="Yes, Manati may follow up with me by WhatsApp, SMS or email about my study loan application. I can stop this at any time by replying STOP.";
   var WA_NOTICE_HTML='<div class="ab-form-t">Before we begin</div><p class="ab-notice-p">Manati Alternate Student Funding (NCRCP8052) will use the information you give us to assess your study loan application. We only share it with the parties we need to process your application, as set out in our <a href="/privacy/" target="_blank">Privacy Notice</a>. We will also ask for your population group, which we use only for reporting to the National Credit Regulator, and your gender, which we use with your ID or passport number to verify your identity and obtain your credit report.</p><p class="ab-notice-p"><strong>How may we contact you about your application?</strong><br>We would like to send you updates and document requests on WhatsApp. You can reply STOP at any time to stop WhatsApp messages.</p>';
 
   var SPONSOR_INTRO="Who is a sponsor?\n\nYour sponsor is the person who takes out the loan to fund the studies. The loan is in their name and they are responsible for the monthly instalments, so they must be employed or earn a reliable income. A sponsor is usually a parent, guardian, spouse or family member.\n\nBecause the loan is assessed on the sponsor's income and credit profile, Manati will contact them to get their consent and supporting documents before the application can be finalised.";
@@ -201,6 +205,18 @@ const INST_ALIASES = {
   function j(){return notSelf() && S.sponsor_two_yes_no==='Yes';}
   // Verification code step: needed once per applicant (re-asked if "who" changes).
   function needOtp(){return !(S.vtok && S.vwho===S.who);}
+  // What /api/started keeps for a possible drop-off follow-up (contact details, choices and follow-up consent).
+  function startedData(c){
+    return {who:S.who,first:c.first,last:c.last,institution:S.institution_tf||S.institution,unlisted:!!S.institution_unlisted,existing:S.existing_customer,wa:S.wa_channel,phone:c.phone,email:c.email,
+      followup:!!S.followup,followup_ts:S.followup_ts||null,followup_v:FOLLOWUP_VERSION};
+  }
+  // Once an SA ID number is entered, let the server check whether the student is under 18 (it stores a yes/no only, never the ID).
+  function ageCheck(){
+    if(!S.vtok || !S._started) return;
+    var ids=[S.student_id,S.s1_id].filter(function(x){return x && /^\d{12,13}$/.test(String(x).replace(/\s/g,''));});
+    if(!ids.length) return;
+    postJSON('/api/started',{verifiedToken:S.vtok,campaign:campaignRef(),data:startedData(S._started),ids:ids});
+  }
   function who(){return selfFunded()?"your":"the sponsor's";}
 
   // validators
@@ -257,7 +273,7 @@ const INST_ALIASES = {
       {k:'s1_gender', label:"Gender", type:'select', options:GENDER},
       {k:'s1_ethnicity', label:"Population group", type:'select', options:ETHNIC},
       {k:'s1_province', label:"Province of residence", type:'select', options:PROV}
-    ], match:[['s1_phone','s1_phone2',"The mobile numbers don't match."],['s1_email','s1_email2',"The email addresses don't match."]], done:"✓ Sponsor details captured"},
+    ], match:[['s1_phone','s1_phone2',"The mobile numbers don't match."],['s1_email','s1_email2',"The email addresses don't match."]], ageCheck:true, done:"✓ Sponsor details captured"},
     {t:'form', when:notSelf, title:"Sponsor income & banking", fields:[
       {k:'emp_status', label:"Employment status", type:'select', options:EMP},
       {k:'gross', label:"Gross monthly income", type:'num', pfx:"R", v:reqnum},
@@ -292,7 +308,7 @@ const INST_ALIASES = {
       {k:'student_gender', label:function(){return selfFunded()?"Gender":"Gender (optional)";}, type:'select', opt:function(){return !selfFunded();}, options:GENDER},
       {k:'student_ethnicity', label:function(){return selfFunded()?"Population group":"Population group (optional)";}, type:'select', opt:function(){return !selfFunded();}, options:ETHNIC},
       {k:'student_province', label:"Province of residence", type:'select', options:PROV}
-    ], match:[['student_phone','student_phone2',"The mobile numbers don't match."],['student_email','student_email2',"The email addresses don't match."]], warn:sharedContactWarn, done:"✓ Student details captured"},
+    ], match:[['student_phone','student_phone2',"The mobile numbers don't match."],['student_email','student_email2',"The email addresses don't match."]], warn:sharedContactWarn, ageCheck:true, done:"✓ Student details captured"},
 
     // ---- Self-funded student: the student is the earner ----
     {t:'form', when:selfFunded, title:"Your income & banking", fields:[
@@ -580,7 +596,8 @@ const INST_ALIASES = {
         S[kp]=S[kp+'2']=localPhone(O.mob); S[ke]=S[ke+'2']=String(O.em||'').trim().toLowerCase();
         if(sp){ if(!S.s1_first) S.s1_first=O.fn; if(!S.s1_last) S.s1_last=O.ln; } else { if(!S.student_first) S.student_first=O.fn; if(!S.student_last) S.student_last=O.ln; }
         if(O.ch==='sms'){ S._lock[kp]=S._lock[kp+'2']=true; } else { S._lock[ke]=S._lock[ke+'2']=true; }
-        postJSON('/api/started',{verifiedToken:S.vtok,campaign:campaignRef(),data:{who:S.who,first:O.fn,last:O.ln,institution:S.institution_tf||S.institution,unlisted:!!S.institution_unlisted,existing:S.existing_customer,wa:S.wa_channel,phone:O.mob,email:O.em}});
+        postJSON('/api/started',{verifiedToken:S.vtok,campaign:campaignRef(),data:startedData({first:O.fn,last:O.ln,phone:O.mob,email:O.em})});
+        S._started={first:O.fn,last:O.ln,phone:O.mob,email:O.em};
         S._otp=null;
         addMe('✓ '+(O.ch==='sms'?'Mobile number':'Email address')+' verified');
         afterVerify();
@@ -608,10 +625,15 @@ const INST_ALIASES = {
       return;
     }
     if(t==='wachoice'){
-      var wrap=document.createElement('div'); wrap.innerHTML=(step.html||'')+'<div class="ab-choices" id="ab-wc"></div>';
+      var wrap=document.createElement('div'); wrap.innerHTML=(step.html||'')+'<label class="ab-consent ab-followup"><input type="checkbox" id="ab-fu"'+(S.followup?' checked':'')+'> <span>'+esc(FOLLOWUP_TEXT)+' <em>(Optional)</em></span></label><div class="ab-choices" id="ab-wc"></div>';
       dock.appendChild(wrap);
-      var wc=wrap.querySelector('#ab-wc');
-      step.o.forEach(function(o){var b=document.createElement('button');b.className='ab-choice';b.type='button';b.textContent=o.l;b.onclick=function(){S[step.k]=o.v;addMe(o.l);advance();};wc.appendChild(b);});
+      var wc=wrap.querySelector('#ab-wc'), fu=wrap.querySelector('#ab-fu');
+      step.o.forEach(function(o){var b=document.createElement('button');b.className='ab-choice';b.type='button';b.textContent=o.l;b.onclick=function(){
+        S[step.k]=o.v;
+        var was=!!S.followup; S.followup=!!fu.checked;
+        if(S.followup && (!was || !S.followup_ts)) S.followup_ts=new Date().toISOString();
+        if(!S.followup) S.followup_ts=null;
+        addMe(o.l+(S.followup?' · Follow-up reminders: yes':''));advance();};wc.appendChild(b);});
       return;
     }
     if(t==='form'){
@@ -653,7 +675,7 @@ const INST_ALIASES = {
         if(!ok){ document.getElementById('ab-err').textContent=err; return; }
         if(step.warn){ var vals={}; step.fields.forEach(function(f){ vals[f.k]=(dock.querySelector('[data-k="'+f.k+'"]').value||'').trim(); }); var w=step.warn(vals); if(w && dock.getAttribute('data-warned')!==w){ dock.setAttribute('data-warned',w); document.getElementById('ab-err').textContent=w; return; } }
         step.fields.forEach(function(f){ var el=dock.querySelector('[data-k="'+f.k+'"]'); var val=(el.value||'').trim(); if(val) S[f.k]=val; });
-        addMe(step.done||"✓ Captured"); advance();
+        addMe(step.done||"✓ Captured"); if(step.ageCheck) ageCheck(); advance();
       };
       return;
     }
