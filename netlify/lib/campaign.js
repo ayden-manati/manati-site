@@ -14,15 +14,19 @@
 //
 // TaskFlow creates a tag for any new value it receives, so a value is only used
 // when it matches a tracked link that exists in the Link Tracker and points to
-// manati.co.za. To add a campaign, create its links in the Link Tracker: nothing
-// changes here. FALLBACK is used only when TaskFlow cannot be asked (the
-// nati-lookup user is not configured, cannot read link.tracker, or is down).
+// manati.co.za. To add a campaign, create its links in the Link Tracker. FALLBACK
+// is used when TaskFlow cannot be asked or does not return the campaign, so
+// Manati's own campaigns are listed there too (added 1 Dec 2026: no campaign tag
+// had reached TaskFlow since 19 Nov).
 import { tfConfigured, findTrackedLink } from "./tfread.js";
 
 export const MAX_LEN = 60;
 
 export const FALLBACK = {
-  "UCT Posters 2027": ["UCT Poster 1", "UCT Poster 2", "UCT Poster 3", "UCT Poster 4"]
+  "UCT Posters 2027": ["UCT Poster 1", "UCT Poster 2", "UCT Poster 3", "UCT Poster 4"],
+  "Institution Pages": ["STADIO", "AFDA", "Milpark", "BluLever", "Regenesys", "Eduvos", "TSIBA", "Red & Yellow", "Boston", "IHS",
+    "Zaio", "Melsoft", "Market Masters", "Accelerate", "Lyceum", "SA Maritime"],
+  "Rollover2027": ["email", "whatsapp"]
 };
 
 // Letters, digits, spaces and a few separators. No % or _ (wildcards in a
@@ -70,6 +74,8 @@ export async function approvedCampaign(input) {
     if (tfConfigured()) {
       try {
         value = await findTrackedLink(campaign, source);
+        // TaskFlow said no (or could not see it): the fallback list still covers Manati's own campaigns.
+        if (!value) value = fromFallback(campaign, source);
       } catch (e) {
         console.log("campaign check: TaskFlow lookup failed, using fallback list", String(e).slice(0, 120));
         value = fromFallback(campaign, source);

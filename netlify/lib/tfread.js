@@ -57,12 +57,16 @@ export async function listDropoffLeads(limit = 300) {
 // Inputs are already cleaned: no % or _, so =ilike is an exact match.
 export async function findTrackedLink(campaign, source) {
   const u = await uid();
-  const rows = await rpc("object", "execute_kw", [process.env.TF_LOOKUP_DB, u, process.env.TF_LOOKUP_PASSWORD, "link.tracker", "search_read",
-    [[["campaign_id.name", "=ilike", campaign], ["url", "ilike", "manati.co.za"]]],
-    { fields: ["campaign_id", "source_id"], limit: 200 }]);
-  if (!rows || !rows.length || !rows[0].campaign_id) return null;
-  const src = source ? rows.find((r) => r.source_id && String(r.source_id[1]).toLowerCase() === source.toLowerCase()) : null;
-  return { campaign: rows[0].campaign_id[1], source: src ? src.source_id[1] : null };
+  const call = (model, domain, fields, limit) => rpc("object", "execute_kw", [process.env.TF_LOOKUP_DB, u, process.env.TF_LOOKUP_PASSWORD, model, "search_read",
+    [domain], { fields, limit }]);
+  // Two simple steps (campaign by name, then its links) instead of one dotted-path search.
+  const camps = await call("utm.campaign", [["name", "=ilike", campaign]], ["name"], 5);
+  if (!camps || !camps.length) { console.log("campaign check: no utm.campaign named", campaign); return null; }
+  const rows = await call("link.tracker", [["campaign_id", "in", camps.map((c) => c.id)]], ["campaign_id", "source_id", "url"], 300);
+  const mine = (rows || []).filter((r) => String(r.url || "").toLowerCase().includes("manati.co.za"));
+  if (!mine.length) { console.log("campaign check: campaign", campaign, "has", (rows || []).length, "links, none to manati.co.za"); return null; }
+  const src = source ? mine.find((r) => r.source_id && String(r.source_id[1]).toLowerCase() === source.toLowerCase()) : null;
+  return { campaign: mine[0].campaign_id ? mine[0].campaign_id[1] : camps[0].name, source: src ? src.source_id[1] : null };
 }
 
 // Rollover 2027 invite opportunities (see lib/invite.js). Read-only.
