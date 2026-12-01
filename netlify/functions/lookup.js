@@ -13,6 +13,7 @@
 //
 // Env (Netlify, secret): TF_LOOKUP_URL, TF_LOOKUP_DB, TF_LOOKUP_USER, TF_LOOKUP_PASSWORD
 import { json, checkVerified, limiter, clientIpOf } from "../lib/otp.js";
+import { checkInvite } from "../lib/invite.js";
 
 const ipLimit = limiter(10 * 60 * 1000, 10);
 const tokLimit = limiter(60 * 60 * 1000, 3);
@@ -62,6 +63,12 @@ export default async (req) => {
   const vt = checkVerified(body && body.verifiedToken);
   if (!vt) return json(403, { ok: false, error: "Please verify your number first." });
   if (tokLimit(String(body.verifiedToken).slice(-24))) return json(429, { ok: false, error: "Too many requests." });
+
+  // Rollover 2027 personal link: use the invite only when the verified number is on it (see lib/invite.js).
+  if (body.r) {
+    const inv = await checkInvite(vt, body.r, body.role);
+    if (inv) return json(200, { ok: true, found: true, details: inv.details, invite: { ok: true, institution: inv.institution } });
+  }
 
   const role = body.role === "Sponsor" ? "sponsor" : "student";
   const pf = role === "sponsor" ? "x_related_sponsor1_" : "x_related_student_";

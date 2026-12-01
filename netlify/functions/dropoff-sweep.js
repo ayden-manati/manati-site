@@ -5,6 +5,7 @@
 import { store, DROPOFF_AFTER_MS, DROPOFF_MAX_AGE_MS } from "../lib/dropoff.js";
 import { buildPayload } from "./apply.js";
 import { campaignTag } from "../lib/campaign.js";
+import { dropoffMarker } from "../lib/invite.js";
 import { hasOpenApplication, tfConfigured } from "../lib/tfread.js";
 
 export const config = { schedule: "*/30 * * * *" };
@@ -34,7 +35,12 @@ export default async () => {
       "x_special_instruction": "Nati drop-off (" + (sp ? "sponsor" : "student") + "): verified their " + (rec.ch === "sms" ? "mobile number" : "email address") +
         " on " + new Date(rec.at).toISOString().replace("T", " ").slice(0, 16) + " UTC but did not finish the application." +
         (rec.existing === "Yes" ? " Says they are an EXISTING Manati customer." : "") +
-        (rec.unlisted ? " Institution not on Nati's list: " + rec.institution + "." : "")
+        (rec.unlisted ? " Institution not on Nati's list: " + rec.institution + "." : "") +
+        // Follow-up consent (POPIA s69). TaskFlow tags the lead "Nati: follow-up consent" from this line.
+        (rec.followup ? " Follow-up consent: Yes (ticked " + String(rec.followup_at || "").replace("T", " ").slice(0, 16) + " UTC, wording " + (rec.followup_v || "unknown") + ", by " + (rec.wa === "WhatsApp" ? "WhatsApp" : "SMS/email") + " choice)." : " Follow-up consent: No.") +
+        // TaskFlow tags the lead "Nati: under 18" from this line so no follow-up goes to a minor.
+        (rec.minor ? " Under 18: an ID number entered on Nati shows the applicant or student is under 18." : "") +
+        (rec.invite ? " " + dropoffMarker(rec.invite) : "")
     };
     // TaskFlow needs a contact name, so the contact step asks for it.
     if (sp) { data["x_sponsor.one-name"] = rec.first; data["X_sponsor.one-surname"] = rec.last; data["x_sponsor.one-phone"] = local; data["x_sponsor.one-email"] = rec.email; }
