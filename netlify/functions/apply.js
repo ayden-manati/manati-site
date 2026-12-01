@@ -12,6 +12,7 @@
 import { checkVerified, normalisePhone, normaliseEmail } from "../lib/otp.js";
 import { forget } from "../lib/dropoff.js";
 import { approvedCampaign, campaignTag } from "../lib/campaign.js";
+import { checkInvite, applyMarker } from "../lib/invite.js";
 import { ID_KEYS, normaliseId, badSaId } from "../lib/said.js";
 
 // Canonical payload template — every key TaskFlow expects, defaulting to null.
@@ -355,7 +356,14 @@ export default async (req) => {
       }
     }
   }
-  const lead = [sharedNote, existingNote, verifiedNote].filter(Boolean).join(" ");
+  // Rollover 2027 personal link: only when the verified number is on the invite (lib/invite.js).
+  // TaskFlow links the application to the invite from this marker.
+  let inviteNote = null;
+  if (body && body.r && verifiedNote) {
+    const inv = await checkInvite(vt, body.r, data["x_student_or_sponsor"]);
+    if (inv) inviteNote = applyMarker(inv.id);
+  }
+  const lead = [sharedNote, existingNote, verifiedNote, inviteNote].filter(Boolean).join(" ");
   if (lead) {
     payload["x_special_instruction"] = payload["x_special_instruction"] ? lead + " " + payload["x_special_instruction"] : lead;
   }

@@ -215,7 +215,7 @@ const INST_ALIASES = {
     if(!S.vtok || !S._started) return;
     var ids=[S.student_id,S.s1_id].filter(function(x){return x && /^\d{12,13}$/.test(String(x).replace(/\s/g,''));});
     if(!ids.length) return;
-    postJSON('/api/started',{verifiedToken:S.vtok,campaign:campaignRef(),data:startedData(S._started),ids:ids});
+    postJSON('/api/started',{verifiedToken:S.vtok,campaign:campaignRef(),data:startedData(S._started),ids:ids,r:RINV||undefined});
   }
   function who(){return selfFunded()?"your":"the sponsor's";}
 
@@ -240,17 +240,23 @@ const INST_ALIASES = {
   // Population group "Prefer not to say" is a valid choice but is not sent to TaskFlow as a race value.
   function race(v){return (v && v!=='Prefer not to say')?v:undefined;}
 
+  var RINV=inviteRef(); // set before the flow is built; the invite itself is only checked after verification
+  if(RINV) S.existing_customer='Yes'; // the link only goes to existing clients; nothing from the invite is used yet
   // Flow. Types: intro|info|choice|text|consent|form|review|done
   var FLOW=[
     {t:'intro', q:["Hi! I'm Nati 👋 I'll guide you through your Manati funding application. It takes about 5 to 10 minutes.","To make it quick, please have these ready: your ID number and the yearly tuition fee. If a sponsor is helping you, you'll also need their ID number, monthly income and bank."], o:[{l:"Let's begin →",v:"start"}]},
     {k:'wa_channel', t:'wachoice', html:WA_NOTICE_HTML, o:[{l:"Yes, you may contact me on WhatsApp",v:"WhatsApp"},{l:"No, please use SMS or email",v:"SMS/email"}]},
-    {k:'existing_customer', t:'choice', q:["Are you an existing Manati customer (do you currently have a Manati loan from a previous year of study)?"], o:[{l:"No, this is my first Manati application",v:"No"},{l:"Yes, I am an existing Manati customer",v:"Yes"}]},
+    {k:'existing_customer', t:'choice', when:function(){return !RINV;}, q:["Are you an existing Manati customer (do you currently have a Manati loan from a previous year of study)?"], o:[{l:"No, this is my first Manati application",v:"No"},{l:"Yes, I am an existing Manati customer",v:"Yes"}]},
     {k:'ei_school', t:'choice', when:eiMany, q:[function(){return "Which "+EI.name+" school or faculty will the student study at?";}], o:(EI&&EI.schools||[]).map(function(x){return {l:x.label,v:x.tf};}), after:function(o){ S.institution=o.l; S.institution_tf=o.v; S.institution_unlisted=false; }},
-    {k:'institution', t:'text', when:function(){return !EI;}, q:["Which educational institution will the student study at? Start typing and pick from the list."], ph:"Start typing your institution…", list:'ab-inst-list', v:instCheck, set:instSet, suggest:suggestInst, alt:{l:"My institution isn't listed", f:instUnlisted}},
-    {t:'info', when:isUnlisted, q:[function(){return "Thanks. Manati funds students at selected partner institutions, and "+S.institution+" isn't on our list at the moment, so we may not be able to fund this course.\n\nYou're welcome to carry on with your application, and a consultant will let you know whether we can help.";}], o:[{l:"Carry on →",v:"ok"}]},
+    {k:'institution', t:'text', when:function(){return !EI && !RINV;}, q:["Which educational institution will the student study at? Start typing and pick from the list."], ph:"Start typing your institution…", list:'ab-inst-list', v:instCheck, set:instSet, suggest:suggestInst, alt:{l:"My institution isn't listed", f:instUnlisted}},
+    {t:'info', when:function(){return !RINV && isUnlisted();}, q:[function(){return "Thanks. Manati funds students at selected partner institutions, and "+S.institution+" isn't on our list at the moment, so we may not be able to fund this course.\n\nYou're welcome to carry on with your application, and a consultant will let you know whether we can help.";}], o:[{l:"Carry on →",v:"ok"}]},
     {k:'who', t:'choice', q:["Are you the student, or a sponsor supporting the student? (A sponsor is a parent, guardian, spouse or family member applying with their income.)"], o:[{l:"I'm the student",v:"Student"},{l:"I'm a parent / sponsor",v:"Sponsor"}]},
     {k:'employed_studying', t:'choice', when:isStudent, q:["Are you currently employed, and will you remain employed while studying?"], o:yn},
     {k:'otp', t:'otp', when:needOtp, q:[function(){return "One quick security step: please share "+(S.who==='Sponsor'?"your (the sponsor's)":"your")+" name, mobile number and email address, and we'll send a 6-digit code to confirm it's you.\n\nThis protects you. It makes sure only you can apply using your details, so no one else can apply in your name.";}]},
+    // Rollover 2027 invite links: the institution is confirmed after verification (from the invite when it matched).
+    {k:'ro_inst', t:'choice', when:function(){return RINV && S.ro_ok && S.ro_ei;}, q:[function(){return "Will the student study at "+S.ro_ei+" in 2027?";}], o:[{l:"Yes",v:"Yes"},{l:"No, a different institution",v:"No"}], after:function(o){ if(o.v==='Yes'){ S.institution=S.ro_ei; S.institution_tf=S.ro_ei; S.institution_unlisted=false; } else { S.institution=''; S.institution_tf=''; } }},
+    {k:'institution', t:'text', when:function(){return RINV && !EI && !(S.ro_ok && S.ro_ei && S.ro_inst==='Yes');}, q:["Which educational institution will the student study at in 2027? Start typing and pick from the list."], ph:"Start typing your institution…", list:'ab-inst-list', v:instCheck, set:instSet, suggest:suggestInst, alt:{l:"My institution isn't listed", f:instUnlisted}},
+    {t:'info', when:function(){return RINV && isUnlisted();}, q:[function(){return "Thanks. Manati funds students at selected partner institutions, and "+S.institution+" isn't on our list at the moment, so we may not be able to fund this course.\n\nYou're welcome to carry on with your application, and a consultant will let you know whether we can help.";}], o:[{l:"Carry on →",v:"ok"}]},
 
     // Funding (tuition only) + course duration
     {t:'form', title:"Funding needed", q:["Great — let's get the funding details."], fields:[
@@ -470,6 +476,9 @@ const INST_ALIASES = {
   }
 
   // Campaign link details saved by Base.astro for this session (checked again on the server).
+  // Rollover 2027 personal link: the invite id from ?r=. Never trusted on its own: the server only
+  // uses it once the SMS-verified number is on the invite (netlify/lib/invite.js).
+  function inviteRef(){ try{ var r=sessionStorage.getItem('manati-r'); return /^\d{1,9}$/.test(r||'')?r:null; }catch(e){ return null; } }
   function campaignRef(){ try{ var o=JSON.parse(sessionStorage.getItem('manati-utm')||'null'); return (o&&o.c)?{campaign:String(o.c),source:String(o.s||'')}:null; }catch(e){ return null; } }
 
   async function submitApp(){
@@ -477,7 +486,7 @@ const INST_ALIASES = {
     addMe('Submit ✓'); BUSY=true; backBtn.hidden=true;
     dock.innerHTML='<div class="ab-hint">Submitting your application…</div>';
     try{
-      var res=await fetch('/api/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:buildData(),company:'',turnstileToken:_tsToken,verifiedToken:S.vtok||'',campaign:campaignRef()})});
+      var res=await fetch('/api/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:buildData(),company:'',turnstileToken:_tsToken,verifiedToken:S.vtok||'',campaign:campaignRef(),r:RINV||undefined})});
       var out=await res.json().catch(function(){return {};});
       if(res.ok && out.ok){
         finished=true; HIST=[];
@@ -528,9 +537,11 @@ const INST_ALIASES = {
   async function afterVerify(){
     // Re-verified at the end (the earlier code had expired): go straight back to the review.
     if(S._reverify){ S._reverify=false; i=REVIEW_IDX; runStep(); return; }
+    if(RINV) S.existing_customer='Yes';
     if(S.existing_customer!=='Yes'){ advance(); return; }
     dock.innerHTML='<div class="ab-hint">Looking up your previous application…</div>';
-    var out=await postJSON('/api/lookup',{verifiedToken:S.vtok,role:S.who});
+    var out=await postJSON('/api/lookup',{verifiedToken:S.vtok,role:S.who,r:RINV||undefined});
+    if(out.ok && out.invite && out.invite.ok){ S.ro_ok=true; S.ro_ei=out.invite.institution||''; }
     if(out.ok && out.found && out.details){
       var d=out.details, sp=d.sponsor, st=d.student||{};
       if(sp){ prefillSet('s1_first',sp.first); prefillSet('s1_last',sp.last); prefillSet('s1_email',sp.email&&sp.email.toLowerCase()); prefillSet('s1_province',sp.province,PROV); prefillSet('s1_relation',sp.relation,RELS); }
@@ -596,7 +607,7 @@ const INST_ALIASES = {
         S[kp]=S[kp+'2']=localPhone(O.mob); S[ke]=S[ke+'2']=String(O.em||'').trim().toLowerCase();
         if(sp){ if(!S.s1_first) S.s1_first=O.fn; if(!S.s1_last) S.s1_last=O.ln; } else { if(!S.student_first) S.student_first=O.fn; if(!S.student_last) S.student_last=O.ln; }
         if(O.ch==='sms'){ S._lock[kp]=S._lock[kp+'2']=true; } else { S._lock[ke]=S._lock[ke+'2']=true; }
-        postJSON('/api/started',{verifiedToken:S.vtok,campaign:campaignRef(),data:startedData({first:O.fn,last:O.ln,phone:O.mob,email:O.em})});
+        postJSON('/api/started',{verifiedToken:S.vtok,campaign:campaignRef(),data:startedData({first:O.fn,last:O.ln,phone:O.mob,email:O.em}),r:RINV||undefined});
         S._started={first:O.fn,last:O.ln,phone:O.mob,email:O.em};
         S._otp=null;
         addMe('✓ '+(O.ch==='sms'?'Mobile number':'Email address')+' verified');

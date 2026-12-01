@@ -64,3 +64,28 @@ export async function findTrackedLink(campaign, source) {
   const src = source ? rows.find((r) => r.source_id && String(r.source_id[1]).toLowerCase() === source.toLowerCase()) : null;
   return { campaign: rows[0].campaign_id[1], source: src ? src.source_id[1] : null };
 }
+
+// Rollover 2027 invite opportunities (see lib/invite.js). Read-only.
+const INVITE_FIELDS = [
+  "id", "name", "active", "tag_ids", "ei_id", "partner_id", "student_partner_id",
+  "x_related_sponsor1_name", "x_related_sponsor1_surname", "x_related_sponsor1_phone", "x_related_sponsor1_email", "x_related_sponsor1_state_id", "x_relation_to_student",
+  "x_related_student_name", "x_related_student_surname", "x_related_student_phone", "x_related_student_email", "x_related_student_state_id"
+];
+export async function readInvite(id) {
+  const u = await uid();
+  const rows = await rpc("object", "execute_kw", [process.env.TF_LOOKUP_DB, u, process.env.TF_LOOKUP_PASSWORD, "crm.lead", "read",
+    [[Number(id)]], { fields: INVITE_FIELDS }]);
+  return rows && rows[0] ? rows[0] : null;
+}
+// Phone numbers on the invite's client and student contacts (mobile and phone).
+export async function partnerPhones(ids) {
+  const list = (ids || []).filter(Boolean);
+  if (!list.length) return {};
+  const u = await uid();
+  const rows = await rpc("object", "execute_kw", [process.env.TF_LOOKUP_DB, u, process.env.TF_LOOKUP_PASSWORD, "res.partner", "read",
+    [list], { fields: ["phone", "mobile"] }]);
+  const out = {};
+  for (const r of rows || []) out[r.id] = [r.phone, r.mobile].filter(Boolean);
+  return out;
+}
+export function resetTfSession() { session = null; }

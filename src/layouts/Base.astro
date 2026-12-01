@@ -84,6 +84,9 @@ const organizationSchema = {
           var p = new URLSearchParams(location.search);
           var c = p.get('utm_campaign');
           if (c) sessionStorage.setItem('manati-utm', JSON.stringify({ c: c.slice(0, 60), s: (p.get('utm_source') || '').slice(0, 60) }));
+          // Rollover 2027 personal link (?r=<invite id>). Nati only uses it after the SMS code check.
+          var r = p.get('r');
+          if (r && /^\d{1,9}$/.test(r)) sessionStorage.setItem('manati-r', r);
         } catch (e) {}
       })();
     </script>

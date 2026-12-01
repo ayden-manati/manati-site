@@ -5,6 +5,7 @@ import { json, checkVerified, normalisePhone, normaliseEmail, limiter, clientIpO
 import { store, keyFor } from "../lib/dropoff.js";
 import { approvedCampaign } from "../lib/campaign.js";
 import { normaliseId, saIdOk } from "../lib/said.js";
+import { checkInvite } from "../lib/invite.js";
 
 // Follow-up consent (POPIA s69). Accept the browser's tick time only if it is a sane recent ISO time.
 function followupTs(v) {
@@ -57,7 +58,9 @@ export default async (req) => {
     followup_at: d.followup === true ? followupTs(d.followup_ts) : null,
     followup_v: clip(d.followup_v, 20),
     // Checked now and stored in TaskFlow's spelling; null when there is no approved tracked link.
-    campaign: await approvedCampaign(body && body.campaign)
+    campaign: await approvedCampaign(body && body.campaign),
+    // Rollover 2027 invite id, only when the verified number is on the invite (lib/invite.js).
+    invite: body && body.r ? ((await checkInvite(vt, body.r, d.who)) || {}).id || null : null
   };
   try { await store().setJSON(keyFor(vt.ch, vt.to), rec); } catch (e) { console.log("started store failed", String(e).slice(0, 120)); }
   return json(200, { ok: true });
