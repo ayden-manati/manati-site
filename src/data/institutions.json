@@ -570,6 +570,15 @@
   "shortCourseNote": null
  },
  {
+  "name": "Oasis Training Centre",
+  "rule": "multiple",
+  "multiplier": 1,
+  "cap": 48,
+  "fixedMonths": null,
+  "variesByQualification": false,
+  "shortCourseNote": null
+ },
+ {
   "name": "Polytech Africa",
   "rule": "multiple",
   "multiplier": 2,
