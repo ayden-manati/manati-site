@@ -573,7 +573,7 @@
   "name": "Oasis Training Centre",
   "rule": "multiple",
   "multiplier": 1,
-  "cap": 48,
+  "cap": 18,
   "fixedMonths": null,
   "variesByQualification": false,
   "shortCourseNote": null
