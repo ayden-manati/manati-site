@@ -7,11 +7,12 @@
 // How: each submission is saved in Netlify Blobs with a unique id, then a
 // background function writes it to TaskFlow over JSON-RPC as the dedicated
 // integration login (TF_WRITE_USER / TF_WRITE_PASSWORD). To keep every field,
-// tag, contact match, stage and the follow-on round robin exactly as today, it
-// runs TaskFlow's own "Bot Webhook Logic" (server action 974) on that one
-// submission at once, using a log record only to carry the data. The record is
-// created in state "error" so job 75 (which only takes "draft") never touches it;
-// action 974 sets it to "processed" when it succeeds.
+// tag, contact match, stage and the follow-on round robin exactly as today,
+// TaskFlow runs its own "Bot Webhook Logic" (server action 974) on that one
+// submission at once, as the system user (TaskFlow automation 98), with a log
+// record only carrying the data. The record is created in state "error" so job
+// 75 (which only takes "draft") never touches it; action 974 sets it to
+// "processed" when it succeeds.
 //
 // Duplicates: the submission id is written into the lead's description
 // ("Nati submission <id>."). Before any attempt we look for it, and a retry reuses
@@ -67,23 +68,23 @@ export async function findLeadFor(id) {
   return rows && rows[0] ? rows[0].id : null;
 }
 
-// One attempt: reuse (or create) the carrier log, run action 974 on it, then confirm the lead exists.
-// Returns { ok: true, leadId } or { ok: false, error }.
+// One attempt: create the carrier log. TaskFlow automation 98 ("Nati direct write: process at once
+// as system") runs action 974 on it as the system user the moment it is created, exactly as job 75
+// would, so this create call returns only when TaskFlow has finished (it can take up to a minute).
+// The integration login itself only needs to create the log (group "Nati integration").
+// Then confirm the lead exists. Returns { ok: true, leadId } or { ok: false, error }.
+// Note: on an error, action 974 writes the error text into the log's name, so a retry never reuses
+// a log; the lead marker (findLeadFor) is what prevents duplicates.
 export async function writeToTaskFlow(id, payload) {
   try {
     const already = await findLeadFor(id);
     if (already) return { ok: true, leadId: already, note: "already in TaskFlow" };
-    const name = "Nati direct " + id;
-    const data = JSON.stringify(payload);
-    const logs = await kw(LOG_MODEL, "search", [[["x_name", "=", name]]], { limit: 1 });
-    let logId = logs && logs[0];
-    if (logId) await kw(LOG_MODEL, "write", [[logId], { x_data: data, x_state: "error", x_error: false }]);
-    else logId = await kw(LOG_MODEL, "create", [{ x_name: name, x_data: data, x_state: "error" }]);
-    await kw("ir.actions.server", "run", [[ACTION_ID]], { context: { active_id: logId, active_ids: [logId], active_model: LOG_MODEL } });
-    const log = (await kw(LOG_MODEL, "read", [[logId]], { fields: ["x_state", "x_error"] }))[0];
+    const logId = await kw(LOG_MODEL, "create", [{ x_name: "Nati direct " + id, x_data: JSON.stringify(payload), x_state: "error" }]);
+    const log = (await kw(LOG_MODEL, "read", [[logId]], { fields: ["x_state", "x_name"] }))[0];
     const leadId = await findLeadFor(id);
     if (log && log.x_state === "processed" && leadId) return { ok: true, leadId };
-    return { ok: false, error: "TaskFlow did not confirm (log " + logId + " " + (log && log.x_state) + ")" + (log && log.x_error ? ": " + String(log.x_error).slice(0, 200) : "") };
+    const why = log && log.x_name && !String(log.x_name).startsWith("Nati direct") ? ": " + String(log.x_name).slice(0, 200) : "";
+    return { ok: false, error: "TaskFlow did not confirm (log " + logId + " " + (log && log.x_state) + ")" + why };
   } catch (e) {
     session = null;
     return { ok: false, error: String(e).slice(0, 300) };
