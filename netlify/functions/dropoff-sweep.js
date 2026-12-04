@@ -6,6 +6,7 @@ import { store, DROPOFF_AFTER_MS, DROPOFF_MAX_AGE_MS } from "../lib/dropoff.js";
 import { buildPayload } from "./apply.js";
 import { campaignTag } from "../lib/campaign.js";
 import { dropoffMarker } from "../lib/invite.js";
+import { directWrite, queueSubmission } from "../lib/tfwrite.js";
 import { hasOpenApplication, tfConfigured } from "../lib/tfread.js";
 
 export const config = { schedule: "*/30 * * * *" };
@@ -13,6 +14,7 @@ export const config = { schedule: "*/30 * * * *" };
 export default async () => {
   if (process.env.DROPOFF_ENABLED !== "1") return new Response("disabled");
   const url = process.env.TASKFLOW_WEBHOOK_URL;
+  const direct = directWrite(); // 4 Dec 2026: write straight to TaskFlow instead of the webhook queue
   const s = store();
   const { blobs } = await s.list();
   let sent = 0, dropped = 0, waiting = 0;
@@ -21,7 +23,7 @@ export default async () => {
     if (!rec) continue;
     const age = Date.now() - (rec.at || 0);
     if (age < DROPOFF_AFTER_MS) { waiting++; continue; }
-    if (age > DROPOFF_MAX_AGE_MS || !url) { await s.delete(b.key); dropped++; continue; }
+    if (age > DROPOFF_MAX_AGE_MS || (!url && !direct)) { await s.delete(b.key); dropped++; continue; }
     const sp = rec.who === "Sponsor";
     const local = rec.phone && /^27\d{9}$/.test(rec.phone) ? "0" + rec.phone.slice(2) : rec.phone;
     const data = {
@@ -64,6 +66,17 @@ export default async () => {
       } catch (e) { console.log("dropoff check failed, will retry", String(e).slice(0, 120)); continue; }
     }
     const payload = buildPayload(data);
+    if (direct) {
+      // Saved once and written by the background function; the record here is then deleted,
+      // so the same drop-off is never sent twice. TaskFlow's own logic updates an existing
+      // open lead for the same person instead of creating a second one.
+      try {
+        const id = await queueSubmission("dropoff", payload, [rec.first, rec.last].filter(Boolean).join(" "));
+        await s.delete(b.key); sent++;
+        console.log("dropoff saved for direct write", id);
+      } catch (e) { console.log("dropoff direct-write save failed, will retry", String(e).slice(0, 120)); }
+      continue;
+    }
     try {
       const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (r.ok) { await s.delete(b.key); sent++; } else console.log("dropoff send failed", r.status);

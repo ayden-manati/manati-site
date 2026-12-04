@@ -13,6 +13,7 @@ import { checkVerified, normalisePhone, normaliseEmail } from "../lib/otp.js";
 import { forget } from "../lib/dropoff.js";
 import { approvedCampaign, campaignTag } from "../lib/campaign.js";
 import { checkInvite, applyMarker } from "../lib/invite.js";
+import { directWrite, queueSubmission } from "../lib/tfwrite.js";
 import { ID_KEYS, normaliseId, badSaId } from "../lib/said.js";
 
 // Canonical payload template — every key TaskFlow expects, defaulting to null.
@@ -320,7 +321,7 @@ export default async (req) => {
   }
 
   const url = process.env.TASKFLOW_WEBHOOK_URL;
-  if (!url) {
+  if (!url && !directWrite()) {
     return json(500, { ok: false, error: "Webhook URL not configured" });
   }
 
@@ -373,6 +374,35 @@ export default async (req) => {
     return json(200, { ok: true, test: true, wouldSend: payload });
   }
 
+  // Finished: not a drop-off. Clear the record for the verified identity and for every
+  // mobile/email on the application, in case they verified more than once (e.g. mobile, then email).
+  const clearDropoffs = async () => {
+    const done = new Set();
+    if (vt) done.add(vt.ch + "|" + vt.to);
+    for (const k of ["x_sponsor.one-phone", "x_student-phone"]) { const p = normalisePhone(data[k]); if (p) done.add("sms|" + p); }
+    for (const k of ["x_sponsor.one-email", "x_student-email"]) { const e = normaliseEmail(data[k]); if (e) done.add("email|" + e); }
+    for (const d of done) { const i = d.indexOf("|"); await forget(d.slice(0, i), d.slice(i + 1)); }
+  };
+
+  // Direct write (4 Dec 2026): save the submission and let a background function write it
+  // to TaskFlow, so the applicant gets their answer at once. See lib/tfwrite.js.
+  if (directWrite()) {
+    try {
+      const isSp = payload["x_student_or_sponsor"] === "Sponsor";
+      const label = isSp
+        ? [payload["x_sponsor.one-name"], payload["X_sponsor.one-surname"]].filter(Boolean).join(" ")
+        : [payload["x_student-x_name"], payload["x_student-x_surname"]].filter(Boolean).join(" ");
+      const id = await queueSubmission("apply", payload, label, new URL(req.url).origin);
+      await clearDropoffs();
+      console.log("apply saved for direct write", id);
+      return json(200, { ok: true, queued: true });
+    } catch (err) {
+      console.log("apply direct-write save failed", String(err).slice(0, 200));
+      if (!url) return json(502, { ok: false, error: "We couldn't save your application just now. Please try again in a moment." });
+      // Could not even save it: fall through to the old webhook route below.
+    }
+  }
+
   try {
     const resp = await fetch(url, {
       method: "POST",
@@ -383,13 +413,7 @@ export default async (req) => {
     if (!resp.ok) {
       return json(502, { ok: false, error: "TaskFlow rejected the request", status: resp.status, detail: text.slice(0, 500) });
     }
-    // Finished: not a drop-off. Clear the record for the verified identity and for every
-    // mobile/email on the application, in case they verified more than once (e.g. mobile, then email).
-    const done = new Set();
-    if (vt) done.add(vt.ch + "|" + vt.to);
-    for (const k of ["x_sponsor.one-phone", "x_student-phone"]) { const p = normalisePhone(data[k]); if (p) done.add("sms|" + p); }
-    for (const k of ["x_sponsor.one-email", "x_student-email"]) { const e = normaliseEmail(data[k]); if (e) done.add("email|" + e); }
-    for (const d of done) { const i = d.indexOf("|"); await forget(d.slice(0, i), d.slice(i + 1)); }
+    await clearDropoffs();
     return json(200, { ok: true, status: resp.status });
   } catch (err) {
     return json(502, { ok: false, error: "Could not reach TaskFlow", detail: String(err).slice(0, 200) });
