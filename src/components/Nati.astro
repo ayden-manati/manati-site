@@ -455,6 +455,10 @@ const INST_ALIASES = {
 
   var _tsEl=document.getElementById('ab-ts');
   var _tsKey=_tsEl?(_tsEl.getAttribute('data-sitekey')||''):'';
+  // Deploy previews and branch deploys (<name>--manati-preview.netlify.app) can't use the real key, which only
+  // works on manati.co.za: use Cloudflare's public always-pass test key there. The server does not check
+  // Turnstile on previews (TURNSTILE_SECRET_KEY is empty there). Production is unchanged.
+  if(_tsKey && /--manati-preview\.netlify\.app$/.test(location.hostname)) _tsKey='1x00000000000000000000AA';
   var _tsToken='', _tsWidgetId=null;
 
   // Render a VISIBLE Turnstile widget into the review step so the challenge can
