@@ -398,8 +398,8 @@ export default async (req) => {
       return json(200, { ok: true, queued: true });
     } catch (err) {
       console.log("apply direct-write save failed", String(err).slice(0, 200));
-      if (!url) return json(502, { ok: false, error: "We couldn't save your application just now. Please try again in a moment." });
-      // Could not even save it: fall through to the old webhook route below.
+      // No webhook fallback (Riaan, 5 Dec 2026): the applicant is asked to try again instead.
+      return json(502, { ok: false, error: "We couldn't save your application just now. Please try again in a moment." });
     }
   }
 
