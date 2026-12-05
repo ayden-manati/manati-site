@@ -82,7 +82,9 @@ export async function writeToTaskFlow(id, payload) {
     const logId = await kw(LOG_MODEL, "create", [{ x_name: "Nati direct " + id, x_data: JSON.stringify(payload), x_state: "error" }]);
     const log = (await kw(LOG_MODEL, "read", [[logId]], { fields: ["x_state", "x_name"] }))[0];
     const leadId = await findLeadFor(id);
-    if (log && log.x_state === "processed" && leadId) return { ok: true, leadId };
+    // "processed" is TaskFlow's own confirmation. When action 974 updates an existing open lead for the
+    // same person it keeps that lead's description, so the marker may be missing: still a success.
+    if (log && log.x_state === "processed") return { ok: true, leadId: leadId || null, note: leadId ? undefined : "updated an existing lead" };
     const why = log && log.x_name && !String(log.x_name).startsWith("Nati direct") ? ": " + String(log.x_name).slice(0, 200) : "";
     return { ok: false, error: "TaskFlow did not confirm (log " + logId + " " + (log && log.x_state) + ")" + why };
   } catch (e) {
