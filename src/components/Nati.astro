@@ -218,6 +218,30 @@ const INST_ALIASES = {
     postJSON('/api/started',{verifiedToken:S.vtok,campaign:campaignRef(),data:startedData(S._started),ids:ids,r:RINV||undefined});
   }
   function who(){return selfFunded()?"your":"the sponsor's";}
+  // Age in full years from a valid 13-digit SA ID number, or null when it is not one.
+  function saAge(v){
+    var s=String(v||'').replace(/\s/g,''); if(!saIdOk(s)) return null;
+    var now=new Date(), yy=+s.slice(0,2), cy=now.getFullYear()%100;
+    var y=(yy>cy?1900:2000)+yy, m=+s.slice(2,4), d=+s.slice(4,6);
+    var a=now.getFullYear()-y; if(now.getMonth()+1<m || (now.getMonth()+1===m && now.getDate()<d)) a--;
+    return a;
+  }
+  var MINOR_MSG="Because you're under 18, a parent, guardian or another adult family member needs to be your sponsor and complete this application with you. The loan will be in their name, and they give the consent.\n\nIf they're with you now, they can carry on from here. If not, please send them this link so they can apply as your sponsor: manati.co.za/apply-bot";
+  // Sponsor form: the sponsor signs the loan, so must be 18 or older. SA ID: checked from the number. Other ID: declaration.
+  function sponsorAgeBlock(v){
+    if(v.s1_id_type==='id_number'){ var a=saAge(v.s1_id); if(a!==null && a<18) return "The sponsor must be 18 or older, because the loan will be in their name. Please ask a parent, guardian or another adult family member to be the sponsor."; }
+    else if(v.s1_adult!=='Yes') return "Please confirm that the sponsor is 18 or older.";
+    return null;
+  }
+  // Student form, when the student is the one applying: an under-18 student can't apply alone.
+  function studentAgeBlock(v){
+    var a=v.student_id_type==='id_number'?saAge(v.student_id):null;
+    S.student_minor=(a!==null && a<18);
+    if(!isStudent()) return null;
+    if(S.student_minor) return "This ID number shows you're under 18. "+MINOR_MSG.split('\n\n')[0]+" Please ask them to apply as your sponsor at manati.co.za/apply-bot.";
+    if(v.student_id_type && v.student_id_type!=='id_number' && v.student_adult!=='Yes') return "Please confirm that you are 18 or older.";
+    return null;
+  }
 
   // validators
   function req(v){return v && v.trim().length>=2?null:"This one's required.";}
@@ -251,6 +275,11 @@ const INST_ALIASES = {
     {k:'institution', t:'text', when:function(){return !EI && !RINV;}, q:["Which educational institution will the student study at? Start typing and pick from the list."], ph:"Start typing your institution…", list:'ab-inst-list', v:instCheck, set:instSet, suggest:suggestInst, alt:{l:"My institution isn't listed", f:instUnlisted}},
     {t:'info', when:function(){return !RINV && isUnlisted();}, q:[function(){return "Thanks. Manati funds students at selected partner institutions, and "+S.institution+" isn't on our list at the moment, so we may not be able to fund this course.\n\nYou're welcome to carry on with your application, and a consultant will let you know whether we can help.";}], o:[{l:"Carry on →",v:"ok"}]},
     {k:'who', t:'choice', q:["Are you the student, or a sponsor supporting the student? (A sponsor is a parent, guardian, spouse or family member applying with their income.)"], o:[{l:"I'm the student",v:"Student"},{l:"I'm a parent / sponsor",v:"Sponsor"}]},
+    {k:'adult', t:'choice', when:isStudent, q:["Are you 18 or older?"], o:[{l:"Yes, I'm 18 or older",v:"Yes"},{l:"No, I'm under 18",v:"No"}]},
+    {t:'info', when:function(){return isStudent() && S.adult==='No';}, q:[function(){return MINOR_MSG;}], o:[{l:"My parent / sponsor is with me, continue as sponsor",v:"sponsor"},{l:"I'll send them the link",v:"stop"}],
+      after:function(o){ if(o.v==='sponsor'){ S.who='Sponsor'; S.adult=undefined; S.minor_handover=true; } else { S.minor_stop=true; } }},
+    {t:'done', when:function(){return S.minor_stop===true;}, q:["Thank you. Nothing has been saved. When your sponsor opens the link, they can start the application and add your details as the student."]},
+    {t:'info', when:function(){return S.minor_handover===true && !S.minor_handover_shown;}, q:["Thanks. From here, please let your sponsor answer. They'll verify their own mobile number and fill in their details, then yours as the student."], o:[{l:"Continue →",v:"ok"}], after:function(){ S.minor_handover_shown=true; }},
     {k:'employed_studying', t:'choice', when:isStudent, q:["Are you currently employed, and will you remain employed while studying?"], o:yn},
     {k:'otp', t:'otp', when:needOtp, q:[function(){return "One quick security step: please share "+(S.who==='Sponsor'?"your (the sponsor's)":"your")+" name, mobile number and email address, and we'll send a 6-digit code to confirm it's you.\n\nThis protects you. It makes sure only you can apply using your details, so no one else can apply in your name.";}]},
     // Rollover 2027 invite links: the institution is confirmed after verification (from the invite when it matched).
@@ -272,6 +301,7 @@ const INST_ALIASES = {
       {k:'s1_relation', label:"Relationship to the student", type:'select', options:RELS},
       {k:'s1_id_type', label:"Identification type", type:'select', options:ID_TYPE},
       {k:'s1_id', label:"ID / passport number", type:'text', v:idsoft},
+      {k:'s1_adult', label:"I confirm the sponsor is 18 or older", type:'check', opt:true, show:function(v){return v.s1_id_type && v.s1_id_type!=='id_number';}},
       {k:'s1_phone', label:"Mobile number", type:'tel', v:ph},
       {k:'s1_phone2', label:"Confirm mobile number", type:'tel', v:ph},
       {k:'s1_email', label:"Email address", type:'email', v:em},
@@ -279,7 +309,7 @@ const INST_ALIASES = {
       {k:'s1_gender', label:"Gender", type:'select', options:GENDER},
       {k:'s1_ethnicity', label:"Population group", type:'select', options:ETHNIC},
       {k:'s1_province', label:"Province of residence", type:'select', options:PROV}
-    ], match:[['s1_phone','s1_phone2',"The mobile numbers don't match."],['s1_email','s1_email2',"The email addresses don't match."]], ageCheck:true, done:"✓ Sponsor details captured"},
+    ], match:[['s1_phone','s1_phone2',"The mobile numbers don't match."],['s1_email','s1_email2',"The email addresses don't match."]], block:sponsorAgeBlock, ageCheck:true, done:"✓ Sponsor details captured"},
     {t:'form', when:notSelf, title:"Sponsor income & banking", fields:[
       {k:'emp_status', label:"Employment status", type:'select', options:EMP},
       {k:'gross', label:"Gross monthly income", type:'num', pfx:"R", v:reqnum},
@@ -307,6 +337,7 @@ const INST_ALIASES = {
       {k:'student_last', label:"Surname", type:'text', v:nm},
       {k:'student_id_type', label:"Identification type", type:'select', options:ID_TYPE},
       {k:'student_id', label:"ID / passport number", type:'text', v:idsoft},
+      {k:'student_adult', label:"I confirm I am 18 or older", type:'check', opt:true, show:function(v){return isStudent() && v.student_id_type && v.student_id_type!=='id_number';}},
       {k:'student_phone', label:"Mobile number", type:'tel', v:ph},
       {k:'student_phone2', label:"Confirm mobile number", type:'tel', v:ph},
       {k:'student_email', label:"Email address", type:'email', v:em},
@@ -314,7 +345,7 @@ const INST_ALIASES = {
       {k:'student_gender', label:function(){return selfFunded()?"Gender":"Gender (optional)";}, type:'select', opt:function(){return !selfFunded();}, options:GENDER},
       {k:'student_ethnicity', label:function(){return selfFunded()?"Population group":"Population group (optional)";}, type:'select', opt:function(){return !selfFunded();}, options:ETHNIC},
       {k:'student_province', label:"Province of residence", type:'select', options:PROV}
-    ], match:[['student_phone','student_phone2',"The mobile numbers don't match."],['student_email','student_email2',"The email addresses don't match."]], warn:sharedContactWarn, ageCheck:true, done:"✓ Student details captured"},
+    ], match:[['student_phone','student_phone2',"The mobile numbers don't match."],['student_email','student_email2',"The email addresses don't match."]], warn:sharedContactWarn, block:studentAgeBlock, ageCheck:true, done:"✓ Student details captured"},
 
     // ---- Self-funded student: the student is the earner ----
     {t:'form', when:selfFunded, title:"Your income & banking", fields:[
@@ -449,6 +480,10 @@ const INST_ALIASES = {
     // Tuition only
     set('x_crm.lead-x_loan_amount',num(S.tuition)); set('x_loan_amount_tuition_fee',num(S.tuition));
     d['x_documents_uploaded_yes_no']='No';
+    if(S.student_minor) consentNotes.push("Student is under 18 (from their SA ID number): the sponsor must give consent for the student's information.");
+    if(S.minor_handover) consentNotes.push("Started by a student under 18, who handed over to the sponsor to complete the application.");
+    if(S.s1_adult==='Yes') consentNotes.push("Sponsor confirmed they are 18 or older (no SA ID number to check).");
+    if(S.student_adult==='Yes') consentNotes.push("Student confirmed they are 18 or older (no SA ID number to check).");
     if(consentNotes.length) set('x_special_instruction', consentNotes.join(' '));
     return d;
   }
@@ -657,8 +692,10 @@ const INST_ALIASES = {
       step.fields.forEach(function(f){
         var fOpt=(typeof f.opt==='function')?f.opt():f.opt;
         var fLabel=(typeof f.label==='function')?f.label():f.label;
-        html+='<label class="ab-fl">'+esc(fLabel)+(fOpt?'':' *')+'</label>';
-        if(f.type==='select'){
+        if(f.type!=='check') html+='<label class="ab-fl" data-lab="'+f.k+'">'+esc(fLabel)+(fOpt?'':' *')+'</label>';
+        if(f.type==='check'){
+          html+='<label class="ab-consent" data-wrap="'+f.k+'"><input type="checkbox" class="ab-fin" data-k="'+f.k+'"> <span>'+esc(fLabel)+'</span></label>';
+        } else if(f.type==='select'){
           html+='<select class="ab-fin" data-k="'+f.k+'"><option value="">Select…</option>'+optsHTML(f.options)+'</select>';
         } else if(f.list){
           html+='<input class="ab-fin" data-k="'+f.k+'" list="'+f.list+'" autocomplete="off" placeholder="'+esc(f.ph||'')+'">';
@@ -671,11 +708,16 @@ const INST_ALIASES = {
       html+='<div class="ab-err" id="ab-err"></div><button class="ab-send" id="ab-go" type="button" style="width:100%;margin-top:12px">Continue</button></div>';
       dock.innerHTML=html;
       // pre-fill from saved answers (so "Make changes" keeps prior values; confirm fields mirror their base)
-      step.fields.forEach(function(f){ var el=dock.querySelector('[data-k="'+f.k+'"]'); if(!el) return; if(S[f.k]!==undefined) el.value=S[f.k]; else if(/2$/.test(f.k) && S[f.k.slice(0,-1)]!==undefined) el.value=S[f.k.slice(0,-1)]; if(S._lock && S._lock[f.k]){ el.readOnly=true; el.classList.add('ab-locked'); el.title='Verified with a code'; } });
+      step.fields.forEach(function(f){ var el=dock.querySelector('[data-k="'+f.k+'"]'); if(!el) return; if(S[f.k]!==undefined){ if(el.type==='checkbox') el.checked=(S[f.k]==='Yes'); else el.value=S[f.k]; } else if(/2$/.test(f.k) && S[f.k.slice(0,-1)]!==undefined) el.value=S[f.k.slice(0,-1)]; if(S._lock && S._lock[f.k]){ el.readOnly=true; el.classList.add('ab-locked'); el.title='Verified with a code'; } });
+      function fv(el){ return el.type==='checkbox' ? (el.checked?'Yes':'') : (el.value||'').trim(); }
+      function formVals(){ var o={}; step.fields.forEach(function(f){ var el=dock.querySelector('[data-k="'+f.k+'"]'); if(el) o[f.k]=fv(el); }); return o; }
+      // Fields with show(): hidden (and not saved) unless their condition holds, e.g. the age declaration for non-SA ID types.
+      function applyShow(){ var o=formVals(); step.fields.forEach(function(f){ if(!f.show) return; var on=!!f.show(o); var w=dock.querySelector('[data-wrap="'+f.k+'"]'); if(w) w.style.display=on?'':'none'; }); }
+      dock.addEventListener('change',applyShow); applyShow();
       document.getElementById('ab-go').onclick=function(){
         var ok=true, err='';
         step.fields.forEach(function(f){
-          var el=dock.querySelector('[data-k="'+f.k+'"]'); var val=(el.value||'').trim();
+          var el=dock.querySelector('[data-k="'+f.k+'"]'); var val=fv(el);
           el.classList.remove('bad');
           if(!val && !((typeof f.opt==='function')?f.opt():f.opt)){ ok=false; err=err||"Please complete all required fields."; el.classList.add('bad'); return; }
           if(val && f.v){ var e=f.v(val); if(e){ ok=false; err=err||e; el.classList.add('bad'); } }
@@ -688,8 +730,9 @@ const INST_ALIASES = {
           });
         }
         if(!ok){ document.getElementById('ab-err').textContent=err; return; }
-        if(step.warn){ var vals={}; step.fields.forEach(function(f){ vals[f.k]=(dock.querySelector('[data-k="'+f.k+'"]').value||'').trim(); }); var w=step.warn(vals); if(w && dock.getAttribute('data-warned')!==w){ dock.setAttribute('data-warned',w); document.getElementById('ab-err').textContent=w; return; } }
-        step.fields.forEach(function(f){ var el=dock.querySelector('[data-k="'+f.k+'"]'); var val=(el.value||'').trim(); if(val) S[f.k]=val; });
+        if(step.block){ var bk=step.block(formVals()); if(bk){ document.getElementById('ab-err').textContent=bk; return; } }
+        if(step.warn){ var vals={}; step.fields.forEach(function(f){ vals[f.k]=fv(dock.querySelector('[data-k="'+f.k+'"]')); }); var w=step.warn(vals); if(w && dock.getAttribute('data-warned')!==w){ dock.setAttribute('data-warned',w); document.getElementById('ab-err').textContent=w; return; } }
+        var _sv=formVals(); step.fields.forEach(function(f){ var val=_sv[f.k]; if(f.show && !f.show(_sv)) { delete S[f.k]; return; } if(val) S[f.k]=val; else if(f.type==='check') delete S[f.k]; });
         addMe(step.done||"✓ Captured"); if(step.ageCheck) ageCheck(); advance();
       };
       return;
