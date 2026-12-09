@@ -116,3 +116,7 @@ export function kickKey() {
   const s = process.env.TF_WRITE_PASSWORD || "";
   return crypto.createHash("sha256").update("nati-tf-write-v1:" + s).digest("hex").slice(0, 32);
 }
+
+// Shared with the "Rate our Service" survey (netlify/functions/rate.js): same integration login.
+export const tfCall = (model, method, args, kwargs = {}) => kw(model, method, args, kwargs);
+export const resetSession = () => { session = null; };
