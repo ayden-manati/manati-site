@@ -70,8 +70,10 @@ export default async () => {
       // Saved once and written by the background function; the record here is then deleted,
       // so the same drop-off is never sent twice. TaskFlow's own logic updates an existing
       // open lead for the same person instead of creating a second one.
+      // 9 Dec 2026: queued without starting the write. The retry job starts queued writes one
+      // at a time (within about 5 minutes each), so drop-offs no longer hit TaskFlow together.
       try {
-        const id = await queueSubmission("dropoff", payload, [rec.first, rec.last].filter(Boolean).join(" "));
+        const id = await queueSubmission("dropoff", payload, [rec.first, rec.last].filter(Boolean).join(" "), undefined, { kick: false });
         await s.delete(b.key); sent++;
         console.log("dropoff saved for direct write", id);
       } catch (e) { console.log("dropoff direct-write save failed, will retry", String(e).slice(0, 120)); }
