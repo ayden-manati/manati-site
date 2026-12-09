@@ -19,6 +19,10 @@
 // the same log record, so a retry can never create a second application.
 //
 // Retries: at most 3 attempts, spaced 5 and 20 minutes apart, never in a loop.
+// Pacing (9 Dec 2026): TaskFlow rejects saves that clash with another save at the same moment
+// ("current transaction is aborted"). Drop-offs are therefore queued without starting a write,
+// and the retry job starts at most one queued write per run, and none while another is running.
+// Applications from /api/apply still start their write at once.
 // After the 3rd failure applications@manati.co.za gets an alert so someone can
 // capture it by hand, and the submission is not retried again.
 import crypto from "node:crypto";
@@ -94,12 +98,14 @@ export async function writeToTaskFlow(id, payload) {
 }
 
 // Save a submission and start the background writer. Never throws.
-export async function queueSubmission(kind, payload, label, origin) {
+// opts.kick = false saves it without starting the writer; the retry job (every 5 minutes)
+// then starts it, one submission at a time (9 Dec 2026, used by the drop-off sweep).
+export async function queueSubmission(kind, payload, label, origin, opts = {}) {
   const id = newSubmissionId();
   payload["x_special_instruction"] = (payload["x_special_instruction"] ? payload["x_special_instruction"] + " " : "") + marker(id);
   const rec = { id, kind, label: String(label || "").slice(0, 120), payload, at: Date.now(), attempts: 0, next: Date.now(), status: "pending" };
   await submissions().setJSON(id, rec);
-  await kick(id, origin);
+  if (opts.kick !== false) await kick(id, origin);
   return id;
 }
 
