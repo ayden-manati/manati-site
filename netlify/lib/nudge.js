@@ -176,6 +176,7 @@ export async function sendEmail(to, msg) {
       sender: { name: "Manati Student Funding", email: from },
       replyTo: { email: "applications@manati.co.za", name: "Manati Applications" },
       to: [{ email: to }], subject: msg.subject, textContent: msg.text, htmlContent: msg.html,
+      ...(msg.cc ? { cc: [{ email: msg.cc }] } : {}), // optional copy (10 Dec 2026, Nati save alerts)
       tags: ["nati-nudge"]
     })
   });
