@@ -18,20 +18,23 @@
 // ("Nati submission <id>."). Before any attempt we look for it, and a retry reuses
 // the same log record, so a retry can never create a second application.
 //
-// Retries: at most 3 attempts, spaced 5 and 20 minutes apart, never in a loop.
+// Retries: at most 6 attempts, never in a loop. The first three are 5 and 20 minutes apart;
+// then (10 Dec 2026) three more, about 1, 3 and 6 hours after the third, because these
+// failures are short clashes in TaskFlow and a later attempt almost always goes through.
 // Pacing (9 Dec 2026): TaskFlow rejects saves that clash with another save at the same moment
 // ("current transaction is aborted"). Drop-offs are therefore queued without starting a write,
 // and the retry job starts at most one queued write per run, and none while another is running.
 // Applications from /api/apply still start their write at once.
-// After the 3rd failure applications@manati.co.za gets an alert so someone can
-// capture it by hand, and the submission is not retried again.
+// After the 6th failure applications@manati.co.za gets an alert (copied to Ayden) with the
+// applicant's contact details and capture steps, and the submission is not retried again.
 import crypto from "node:crypto";
 import { getStore } from "@netlify/blobs";
 
 export const ACTION_ID = 974;          // TaskFlow "Bot Webhook Logic"
 export const LOG_MODEL = "x_webhook_logs";
-export const RETRY_GAPS_MS = [5 * 60 * 1000, 20 * 60 * 1000]; // after attempt 1 and 2
-export const MAX_ATTEMPTS = 3;
+const MIN = 60 * 1000, HR = 60 * MIN;
+export const RETRY_GAPS_MS = [5 * MIN, 20 * MIN, 1 * HR, 2 * HR, 3 * HR]; // after attempts 1 to 5
+export const MAX_ATTEMPTS = 6;
 export const KEEP_MS = 14 * 24 * 60 * 60 * 1000; // keep records for 14 days, then forget
 
 export const directWrite = () => process.env.NATI_DIRECT_WRITE === "1" && !!(process.env.TF_WRITE_USER && process.env.TF_WRITE_PASSWORD && (process.env.TF_WRITE_URL || process.env.TF_LOOKUP_URL));
