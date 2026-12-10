@@ -45,24 +45,53 @@ export default async (req) => {
   return new Response("failed");
 };
 
+// Final alert (10 Dec 2026): gives Applications what they need to capture it themselves.
+// Contact details only: no ID numbers, bank or income details.
+const ALERT_TO = "applications@manati.co.za";
+const ALERT_CC = "ayden.anthony@manati.co.za";
+
+function person(p, nameK, surnameK, phoneK, emailK) {
+  const name = [p[nameK], p[surnameK]].filter(Boolean).join(" ");
+  const bits = [name, p[phoneK] && "cell " + p[phoneK], p[emailK] && "email " + p[emailK]].filter(Boolean);
+  return bits.length ? bits.join(", ") : "";
+}
+
 async function alert(rec) {
-  const what = rec.kind === "dropoff" ? "Nati drop-off" : "Nati application";
+  const p = rec.payload || {};
+  const drop = rec.kind === "dropoff";
+  const what = drop ? "Nati drop-off" : "Nati application";
   const when = new Date(rec.at + 2 * 60 * 60 * 1000).toISOString().replace("T", " ").slice(0, 16) + " SAST";
+  const student = person(p, "x_student-x_name", "x_student-x_surname", "x_student-phone", "x_student-email");
+  const sponsor = person(p, "x_sponsor.one-name", "X_sponsor.one-surname", "x_sponsor.one-phone", "x_sponsor.one-email");
+  const institution = [p["x_crm.lead-x_educational_institution_id"], p["x_crm.lead-x_name_of_campus"]].filter(Boolean).join(", ");
+  const course = p["x_crm.lead-x_qualification"];
+  const stage = drop ? "Nati drop-off" : "New Application";
   const subject = what + " could not be saved in TaskFlow: please capture it by hand";
-  const text = `Hi team,
-
-A ${what.toLowerCase()} could not be saved in TaskFlow after ${rec.attempts} attempts, so it will not be retried.
-
-Applicant: ${rec.label || "(no name)"}
-Submitted: ${when}
-Submission id: ${rec.id}
-Last error: ${String(rec.lastError || "").slice(0, 300)}
-
-Please search TaskFlow for this person first (it may have been saved after all), and if it is not there, contact them and capture the application by hand.
-
-Nati (manati.co.za)`;
+  const lines = [
+    "Hi team,",
+    "",
+    "This " + what + " could not be saved in TaskFlow after " + rec.attempts + " attempts over several hours, so it will not be tried again. Please capture it by hand.",
+    "",
+    "Submitted by: " + (p["x_student_or_sponsor"] || "not given"),
+    student ? "Student: " + student : null,
+    sponsor ? "Sponsor: " + sponsor : null,
+    "Institution: " + (institution || "not given"),
+    course ? "Course: " + course : null,
+    "Submitted: " + when,
+    "",
+    "What to do:",
+    "1. Search TaskFlow for the cell number and email above. It may already be there.",
+    "2. If this person has an open opportunity, add a note to it rather than creating a new one.",
+    "3. If not, create the opportunity in the \"" + stage + "\" stage with the details above, then contact the applicant.",
+    "4. Reply to this email with the opportunity number.",
+    "",
+    "For Ayden: submission id " + rec.id + ". Last error: " + String(rec.lastError || "").slice(0, 200),
+    "",
+    "Nati (manati.co.za)"
+  ].filter((l) => l !== null);
+  const text = lines.join("\n");
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:14px;line-height:1.5;color:#231f20">${esc(text).replace(/\n/g, "<br>")}</div>`;
-  const ok = await sendEmail("applications@manati.co.za", { subject, text, html }).catch(() => false);
+  const ok = await sendEmail(ALERT_TO, { subject, text, html, cc: ALERT_CC }).catch(() => false);
   console.log("tf-write alert", rec.id, ok ? "sent" : "NOT sent");
 }
